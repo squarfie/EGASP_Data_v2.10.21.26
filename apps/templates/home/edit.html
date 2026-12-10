@@ -1647,6 +1647,30 @@ label.form-control-label{
 {% block javascripts %}
 
 <script>
+  (() => {
+    const form = document.getElementById("myform");
+    const editedFields = new Set();
+    const astField = /^(retest_)?(disk|mic|mic_operand|alert_mic)_\d+$/;
+
+    function recordAstEdit(event) {
+      if (astField.test(event.target.name)) {
+        editedFields.add(event.target.name);
+      }
+    }
+
+    form.addEventListener("input", recordAstEdit);
+    form.addEventListener("change", recordAstEdit);
+    form.addEventListener("reset", () => editedFields.clear());
+    form.addEventListener("formdata", (event) => {
+      event.formData.set("ast_edit_tracking", "1");
+      for (const name of editedFields) {
+        event.formData.append("edited_ast_values", name);
+      }
+    });
+  })();
+</script>
+
+<script>
   // Get the button (back to top button)
   let mybutton = document.getElementById("myBtn");
   

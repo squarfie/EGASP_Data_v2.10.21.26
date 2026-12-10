@@ -35,6 +35,7 @@ import csv
 from io import TextIOWrapper, StringIO
 from openpyxl import load_workbook
 from .utils import clean_date   # the date cleaner we made earlier
+from .signals import determine_ris
 from apps.authentication.decorators import admin_required
 from django.views.decorators.http import require_POST
 from django.utils.dateparse import parse_date
@@ -697,6 +698,86 @@ def show_data(request):
     return render(request, 'home/tables.html', context)
 
 
+def _save_edited_ast_result(isolate, breakpoint, data, edited_fields, *, retest=False):
+    control_prefix = "retest_" if retest else ""
+    method = "disk" if breakpoint.Disk_Abx else "mic"
+    ris_method = "Disk" if breakpoint.Disk_Abx else "MIC"
+    value_name = f"{control_prefix}{method}_{breakpoint.pk}"
+    operand_name = f"{control_prefix}mic_operand_{breakpoint.pk}"
+    alert_name = f"{control_prefix}alert_mic_{breakpoint.pk}"
+    if value_name not in data:
+        return
+    tracking = "ast_edit_tracking" in data
+    if tracking and not edited_fields.intersection((value_name, operand_name, alert_name)):
+        return
+
+    result_prefix = "ab_Retest_" if retest else "ab_"
+    snapshot_prefix = "ab_Ret_" if retest else "ab_"
+    if retest:
+        value_field = "ab_Retest_DiskValue" if breakpoint.Disk_Abx else "ab_Retest_MICValue"
+    else:
+        value_field = "ab_Disk_value" if breakpoint.Disk_Abx else "ab_MIC_value"
+    code_field = f"{result_prefix}Abx_code"
+    results = AntibioticEntry.objects.filter(ab_idNumber_egasp=isolate)
+    existing = results.filter(**{f"{code_field}__iexact": breakpoint.Whonet_Abx}).first()
+    saved_value = getattr(existing, value_field, None)
+    raw_value = data[value_name].strip()
+    value = (int(raw_value) if breakpoint.Disk_Abx else Decimal(raw_value)) if raw_value else None
+    if tracking and value_name not in edited_fields:
+        value = saved_value
+    if existing is None and value is None:
+        return
+
+    changes = {}
+    measurement_edited = value_name in edited_fields or value != saved_value
+    if not breakpoint.Disk_Abx:
+        operand_field = f"{result_prefix}MIC_operand"
+        saved_operand = getattr(existing, operand_field, None) or ""
+        if operand_name in data and (not tracking or operand_name in edited_fields):
+            operand = data[operand_name].strip()
+            if operand != saved_operand:
+                changes[operand_field] = operand
+                measurement_edited = True
+
+        alert_field = f"{result_prefix}AlertMIC"
+        saved_alert = getattr(existing, alert_field, False)
+        alert = (alert_name in data) if not tracking or alert_name in edited_fields else saved_alert
+        if alert != saved_alert or measurement_edited:
+            changes[alert_field] = alert
+            changes[f"{result_prefix}Alert_val"] = (breakpoint.Alert_val or "") if alert else ""
+
+    if measurement_edited:
+        r, i, s, sdd = (
+            breakpoint.R_val or None, breakpoint.I_val or None,
+            breakpoint.S_val or None, breakpoint.SDD_val or None,
+        )
+        changes.update({
+            value_field: value,
+            f"{result_prefix}{ris_method}_RIS":
+                determine_ris(value, r, i, s, sdd, is_disk=breakpoint.Disk_Abx) or "",
+            f"{snapshot_prefix}R_breakpoint": r,
+            f"{snapshot_prefix}I_breakpoint": i,
+            f"{snapshot_prefix}S_breakpoint": s,
+            f"{snapshot_prefix}SDD_breakpoint": sdd,
+            f"{result_prefix}Antibiotic": breakpoint.Antibiotic,
+            f"{result_prefix}Abx": breakpoint.Abx_code,
+        })
+
+    if not changes:
+        return
+    if existing is None:
+        existing = results.create(
+            ab_idNumber_egasp=isolate, ab_EgaspId=isolate.Egasp_Id,
+            **{code_field: breakpoint.Whonet_Abx, **changes},
+        )
+    else:
+        # The model signal recalculates all results on a row, including imported
+        # rows with both initial and retest results. This save applies one result.
+        results.filter(pk=existing.pk).update(**changes)
+    if measurement_edited:
+        existing.ab_breakpoints_id.add(breakpoint)
+
+
 @login_required(login_url="/login/")
 def edit_data(request, id):
     # Fetch the Egasp_Data instance to edit
@@ -725,9 +806,6 @@ def edit_data(request, id):
     whonet_retest_data = BreakpointsTable.objects.filter(Retest=True)
 
     if request.method == 'POST':
-        # Print received data for debugging
-        print("POST Data:", request.POST)
-
         form = egasp_Form(request.POST, instance=isolates)
         if form.is_valid():
             # Save the main form first
@@ -747,97 +825,13 @@ def edit_data(request, id):
             if egasp_instance.Requesting_Physician is None:
                 egasp_instance.Requesting_Physician = ""
 
-            egasp_instance.save()
-
-            # Only write AST fields that were actually submitted by the edit form.
-            # Missing controls (or changed breakpoint configuration) must never
-            # erase previously saved susceptibility results.
             with transaction.atomic():
-                for entry in whonet_abx_data:
-                    value_name = f'disk_{entry.pk}' if entry.Disk_Abx else f'mic_{entry.pk}'
-                    if value_name not in request.POST:
-                        continue
-
-                    raw_value = (request.POST.get(value_name) or '').strip()
-                    existing = AntibioticEntry.objects.filter(
-                        ab_idNumber_egasp=egasp_instance,
-                        ab_Abx_code=entry.Whonet_Abx,
-                    ).first()
-                    if existing is None and not raw_value:
-                        continue  # Do not create empty antibiotic records.
-
-                    defaults = {
-                        "ab_EgaspId": egasp_instance.Egasp_Id,
-                        "ab_Antibiotic": entry.Antibiotic,
-                        "ab_Abx": entry.Abx_code,
-                        "ab_R_breakpoint": entry.R_val or None,
-                        "ab_I_breakpoint": entry.I_val or None,
-                        "ab_SDD_breakpoint": entry.SDD_val or None,
-                        "ab_S_breakpoint": entry.S_val or None,
-                    }
-                    if entry.Disk_Abx:
-                        defaults["ab_Disk_value"] = int(raw_value) if raw_value else None
-                        if not raw_value:
-                            defaults["ab_Disk_RIS"] = ""
-                    else:
-                        defaults["ab_MIC_value"] = raw_value or None
-                        operand_name = f'mic_operand_{entry.pk}'
-                        if operand_name in request.POST:
-                            defaults["ab_MIC_operand"] = (request.POST[operand_name] or '').strip()
-                        defaults["ab_AlertMIC"] = f'alert_mic_{entry.pk}' in request.POST
-                        defaults["ab_Alert_val"] = entry.Alert_val if defaults["ab_AlertMIC"] else ""
-                        if not raw_value:
-                            defaults["ab_MIC_RIS"] = ""
-
-                    antibiotic_entry, _ = AntibioticEntry.objects.update_or_create(
-                        ab_idNumber_egasp=egasp_instance,
-                        ab_Abx_code=entry.Whonet_Abx,
-                        defaults=defaults,
-                    )
-                    antibiotic_entry.ab_breakpoints_id.set([entry.pk])
-
-                for retest in whonet_retest_data:
-                    value_name = f'retest_disk_{retest.pk}' if retest.Disk_Abx else f'retest_mic_{retest.pk}'
-                    if value_name not in request.POST:
-                        continue
-
-                    raw_value = (request.POST.get(value_name) or '').strip()
-                    existing = AntibioticEntry.objects.filter(
-                        ab_idNumber_egasp=egasp_instance,
-                        ab_Retest_Abx_code=retest.Whonet_Abx,
-                    ).first()
-                    if existing is None and not raw_value:
-                        continue
-
-                    defaults = {
-                        "ab_EgaspId": egasp_instance.Egasp_Id,
-                        "ab_Retest_Antibiotic": retest.Antibiotic,
-                        "ab_Retest_Abx": retest.Abx_code,
-                        "ab_Ret_R_breakpoint": retest.R_val or None,
-                        "ab_Ret_S_breakpoint": retest.S_val or None,
-                        "ab_Ret_SDD_breakpoint": retest.SDD_val or None,
-                        "ab_Ret_I_breakpoint": retest.I_val or None,
-                    }
-                    if retest.Disk_Abx:
-                        defaults["ab_Retest_DiskValue"] = int(raw_value) if raw_value else None
-                        if not raw_value:
-                            defaults["ab_Retest_Disk_RIS"] = ""
-                    else:
-                        defaults["ab_Retest_MICValue"] = raw_value or None
-                        operand_name = f'retest_mic_operand_{retest.pk}'
-                        if operand_name in request.POST:
-                            defaults["ab_Retest_MIC_operand"] = (request.POST[operand_name] or '').strip()
-                        defaults["ab_Retest_AlertMIC"] = f'retest_alert_mic_{retest.pk}' in request.POST
-                        defaults["ab_Retest_Alert_val"] = retest.Alert_val if defaults["ab_Retest_AlertMIC"] else ""
-                        if not raw_value:
-                            defaults["ab_Retest_MIC_RIS"] = ""
-
-                    antibiotic_entry, _ = AntibioticEntry.objects.update_or_create(
-                        ab_idNumber_egasp=egasp_instance,
-                        ab_Retest_Abx_code=retest.Whonet_Abx,
-                        defaults=defaults,
-                    )
-                    antibiotic_entry.ab_breakpoints_id.set([retest.pk])
+                egasp_instance.save()
+                edited_fields = set(request.POST.getlist("edited_ast_values"))
+                for breakpoint in whonet_abx_data:
+                    _save_edited_ast_result(egasp_instance, breakpoint, request.POST, edited_fields)
+                for breakpoint in whonet_retest_data:
+                    _save_edited_ast_result(egasp_instance, breakpoint, request.POST, edited_fields, retest=True)
 
             messages.success(request, 'Data updated successfully')
             return redirect('/show/')

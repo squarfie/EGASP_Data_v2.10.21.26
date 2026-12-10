@@ -505,6 +505,72 @@ class AntibioticEditPreservationTests(TestCase):
         self.assertEqual(str(self.retest_result.ab_Retest_MICValue), "0.125")
         self.assertEqual(AntibioticEntry.objects.count(), 2)
 
+    def test_reentered_mic_uses_current_breakpoint_and_untouched_retest_keeps_its_own(self):
+        AntibioticEntry.objects.filter(pk=self.initial_result.pk).update(
+            ab_MIC_RIS="S", ab_S_breakpoint="1",
+        )
+        AntibioticEntry.objects.filter(pk=self.retest_result.pk).update(
+            ab_Retest_MIC_RIS="S", ab_Ret_S_breakpoint="0.125",
+        )
+        self.primary.S_val = "0.5"
+        self.primary.save()
+        self.retest.S_val = "0.0625"
+        self.retest.save()
+
+        response = self._post_with_valid_patient_form({
+            f"mic_{self.primary.pk}": "1",
+            f"mic_operand_{self.primary.pk}": "<",
+            f"retest_mic_{self.retest.pk}": "0.125",
+            f"retest_mic_operand_{self.retest.pk}": "<=",
+            "ast_edit_tracking": "1",
+            "edited_ast_values": f"mic_{self.primary.pk}",
+        })
+
+        self.assertEqual(response.status_code, 302)
+        self.initial_result.refresh_from_db()
+        self.retest_result.refresh_from_db()
+        self.assertEqual((self.initial_result.ab_MIC_RIS, self.initial_result.ab_S_breakpoint), ("R", "0.5"))
+        self.assertEqual((self.retest_result.ab_Retest_MIC_RIS, self.retest_result.ab_Ret_S_breakpoint), ("S", "0.125"))
+
+    def test_edited_unlinked_disk_uses_disk_breakpoint(self):
+        self.primary.Disk_Abx = True
+        self.primary.S_val = "20"
+        self.primary.save()
+        AntibioticEntry.objects.filter(pk=self.initial_result.pk).update(
+            ab_Disk_value=15, ab_Disk_RIS="R", ab_MIC_value=None,
+        )
+
+        response = self._post_with_valid_patient_form({f"disk_{self.primary.pk}": "25"})
+
+        self.assertEqual(response.status_code, 302)
+        self.initial_result.refresh_from_db()
+        self.assertEqual(self.initial_result.ab_Disk_value, 25)
+        self.assertEqual(self.initial_result.ab_Disk_RIS, "S")
+
+    def test_entering_first_retest_disk_value_saves_disk_interpretation(self):
+        self.retest.Disk_Abx = True
+        self.retest.S_val = "20"
+        self.retest.save()
+        self.retest_result.delete()
+
+        response = self._post_with_valid_patient_form({
+            f"retest_disk_{self.retest.pk}": "25",
+            "ast_edit_tracking": "1",
+            "edited_ast_values": f"retest_disk_{self.retest.pk}",
+        })
+
+        self.assertEqual(response.status_code, 302)
+        result = self.patient.antibiotic_entries.get(ab_Retest_Abx_code=self.retest.Whonet_Abx)
+        self.assertEqual((result.ab_Retest_DiskValue, result.ab_Retest_Disk_RIS), (25, "S"))
+
+    def test_updated_result_without_applicable_breakpoints_clears_previous_ris(self):
+        AntibioticEntry.objects.filter(pk=self.retest_result.pk).update(ab_Retest_MIC_RIS="S")
+        response = self._post_with_valid_patient_form({f"retest_mic_{self.retest.pk}": "0.25"})
+
+        self.assertEqual(response.status_code, 302)
+        self.retest_result.refresh_from_db()
+        self.assertEqual(self.retest_result.ab_Retest_MIC_RIS, "")
+
 
 class EditFormValuePreservationTests(TestCase):
     """Stored edit values must render as browser-compatible form controls."""

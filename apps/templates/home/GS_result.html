@@ -123,7 +123,7 @@
         {% endif %}
     </table>
 
-    <br>
+    <br><br>
     <table>
               <thead>
                 <tr>
@@ -149,8 +149,10 @@
                 <tr><td colspan="2"></td><td colspan="6" style="text-align: left;"><u>{{isolate.Growth_span_other|default:""|safe}}</u></td></tr>
             </tbody>
     </table>
+    <br>
+    <br>
             <table >
-                <tr></tr>
+
             {% if isolate.Culture_Result == "Positive" %}
                 <thead>
                 <tr>
@@ -183,9 +185,9 @@
                 {% endfor %}
 
                         <tr>
-                        <td colspan="2" style="text-align: left; font-size: medium;"><i>*AST: Antmicrobial Susceptibility Test.</i></td>
+                        <td colspan="4" style="text-align: left; font-size: medium;"><i>*AST: Antmicrobial Susceptibility Test.</i></td>
                                          
-                        <td  colspan="2" style="text-align: right; font-size: medium;">Date of Susceptibility Test: <strong> {{isolate.Susceptibility_Testing_Date}} </strong></td>
+                        <!-- <td  colspan="2" style="text-align: right; font-size: medium;">Date of Susceptibility Test: <strong> {{isolate.Susceptibility_Testing_Date}} </strong></td> -->
 
                         </tr>
 
@@ -216,9 +218,9 @@
                 </tbody>
             {% endif %}
             </table>
-            <br>
+            <br><br>
            
-{% if isolate.Retested_Mic == "Yes" %}
+<!-- {% if isolate.Retested_Mic == "Yes" %}
 
 <h5 style="text-align: left; font-size: 14px; margin: 0 0 8px 0;">
     RETESTED ANTIMICROBIAL SUSCEPTIBILITY RESULT
@@ -261,7 +263,7 @@
     </tbody>
 </table>
 
-{% endif %}
+{% endif %} -->
 
 
 
@@ -280,24 +282,24 @@
         <tr>
             <td colspan="2" style="text-align: center;">{{isolate.Date_Released}}</td>
             <td style="text-align: center;" colspan="2" >
-                <strong class="signature-name"><br>Jaywardeen P. Abad, RMT</strong><br>
+                <strong class="signature-name"><br><br>Jaywardeen P. Abad, RMT</strong><br>
                 <span style="font-size: 10px;">License Number: 0042797</span> <br>
                 <span style="font-size: 10px;">Medical Technologist</span>
             </td>
             <td style="text-align: center;" colspan="2">
-                 <strong class="signature-name"><br>Manuel C. Jamoralin Jr., RMT</strong><br>
+                 <strong class="signature-name"><br><br>Manuel C. Jamoralin Jr., RMT</strong><br>
                 <span style="font-size: 10px;"> License Number: 0032847 </span> <br>
                 <span style="font-size: 10px;"> Medical Technologist </span>
             </td>
             <td style="text-align: center;" colspan="2">
-                <strong class="signature-name"><br>Sonia B. Sia, MD</strong><br>
+                <strong class="signature-name"><br><br>Sonia B. Sia, MD</strong><br>
                 <span style="font-size: 10px;" >License Number: 0083194</span> <br>
                 <span style="font-size: 10px;">Head, ARSRL</span>
             </td>
         </tr>
         </tbody>
     </table>
-<br>
+<br> <br>
 <table>
     
     <tr>
