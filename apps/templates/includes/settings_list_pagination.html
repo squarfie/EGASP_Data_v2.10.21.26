@@ -1,0 +1,22 @@
+<div class="card-footer d-flex flex-wrap justify-content-between align-items-center">
+  <span class="text-muted small">
+    {% if page_obj.paginator.count %}
+      Showing {{ page_obj.start_index }} to {{ page_obj.end_index }} of {{ page_obj.paginator.count }} entries
+    {% else %}
+      0 entries
+    {% endif %}
+  </span>
+  {% if page_obj.has_other_pages %}
+    <nav class="d-flex flex-wrap align-items-center" aria-label="Settings results pages">
+      {% if page_obj.has_previous %}
+        <a class="btn btn-sm btn-outline-primary" href="?{{ settings_page_query }}&amp;page=1">First</a>
+        <a class="btn btn-sm btn-outline-primary" href="?{{ settings_page_query }}&amp;page={{ page_obj.previous_page_number }}">Previous</a>
+      {% endif %}
+      <span class="small mx-2">Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}</span>
+      {% if page_obj.has_next %}
+        <a class="btn btn-sm btn-outline-primary" href="?{{ settings_page_query }}&amp;page={{ page_obj.next_page_number }}">Next</a>
+        <a class="btn btn-sm btn-outline-primary" href="?{{ settings_page_query }}&amp;page={{ page_obj.paginator.num_pages }}">Last</a>
+      {% endif %}
+    </nav>
+  {% endif %}
+</div>

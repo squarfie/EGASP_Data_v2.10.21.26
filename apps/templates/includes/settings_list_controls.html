@@ -1,0 +1,15 @@
+<form method="get" class="form-inline justify-content-end my-2" role="search" aria-label="Search this settings list">
+  <input type="hidden" name="sort" value="{{ settings_sort }}">
+  <input type="hidden" name="order" value="{{ settings_order }}">
+  <label class="sr-only" for="settings-query">Search this list</label>
+  <input id="settings-query" type="search" name="q" value="{{ settings_query }}"
+         class="form-control form-control-sm mr-2 mb-2" placeholder="Search this list">
+  <label for="settings-page-size" class="mr-2 mb-2">Rows per page</label>
+  <select id="settings-page-size" name="page_size" class="custom-select custom-select-sm mr-2 mb-2"
+          onchange="this.form.requestSubmit()">
+    {% for size in settings_page_sizes %}
+      <option value="{{ size }}"{% if size == settings_page_size %} selected{% endif %}>{{ size }}</option>
+    {% endfor %}
+  </select>
+  <button type="submit" class="btn btn-primary btn-sm mb-2">Search</button>
+</form>

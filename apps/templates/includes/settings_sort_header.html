@@ -1,0 +1,6 @@
+<th scope="col"{% if column.direction %} aria-sort="{{ column.direction }}"{% endif %}>
+  <a class="text-reset" href="{{ column.url }}">
+    {{ label }}
+    <span aria-hidden="true">{% if column.direction == 'ascending' %}▲{% elif column.direction == 'descending' %}▼{% else %}↕{% endif %}</span>
+  </a>
+</th>

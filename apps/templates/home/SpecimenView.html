@@ -28,20 +28,21 @@
       <div class="col">
         <div class="card">
           <div class="card-header border-0">
-            <h3 class="mb-0">Specimen Type List</h3>
+            <h3 class="mb-3">Specimen Type List</h3>
+            {% include 'includes/settings_list_controls.html' %}
           </div>
 
           <div class="table-responsive">
             <table class="table align-items-center table-flush">
               <thead class="thead-light">
                 <tr>
-                  <th scope="col">Specimen Code</th>
-                  <th scope="col">Specimen Name</th>
+                  {% include 'includes/settings_sort_header.html' with label='Specimen Code' column=settings_columns.Specimen_code %}
+                  {% include 'includes/settings_sort_header.html' with label='Specimen Name' column=settings_columns.Specimen_name %}
                   <th scope="col">Actions</th>
                 </tr>
               </thead>
               <tbody>
-                {% for specimen in specimen_items %}
+                {% for specimen in page_obj %}
                 <tr>
                   <td>{{ specimen.Specimen_code }}</td>
                   <td>{{ specimen.Specimen_name }}</td>
@@ -50,10 +51,14 @@
                     <a href="#" class="btn btn-sm btn-danger delete-btn" data-toggle="modal" data-target="#deleteModal" data-url="{% url 'delete_specimen' specimen.id %}">Delete</a>
                   </td>
                 </tr>
+                {% empty %}
+                <tr><td colspan="3" class="text-center text-muted">No matching records.</td></tr>
                 {% endfor %}
               </tbody>
             </table>
           </div>
+
+          {% include 'includes/settings_list_pagination.html' %}
 
           <!-- Delete Confirmation Modal -->
           <form method="POST">

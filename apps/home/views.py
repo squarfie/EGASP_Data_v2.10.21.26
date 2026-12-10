@@ -3,6 +3,7 @@ import datetime
 from datetime import datetime, time, timedelta
 from decimal import Decimal
 import os
+from urllib.parse import urlencode
 from django.conf import settings
 from django.templatetags.static import static
 from django import template
@@ -11,7 +12,8 @@ from django.http import HttpResponse, HttpResponseRedirect
 from django.urls import reverse
 from django.shortcuts import render, redirect, get_object_or_404 
 from django.template import loader
-from django.db.models import Prefetch
+from django.db.models import Case, DecimalField, F, When
+from django.db.models.functions import Cast
 from .models import *
 from .forms import *
 # imports for generating pdf
@@ -1082,10 +1084,79 @@ def delete_dropdown(request, id):
     clinic_items.delete()
     return redirect('clinic_view')
 
+def _settings_list(
+    request, queryset, template_name, fields, *,
+    tie_breakers=("pk",), boolean_fields=(), numeric_fields=(),
+):
+    """Filter and sort the complete settings list before selecting a page."""
+    query = request.GET.get("q", "").strip()
+    if query:
+        matches = Q()
+        for field in fields:
+            if field not in boolean_fields:
+                matches |= Q(**{f"{field}__icontains": query})
+        boolean_value = {"true": True, "yes": True, "false": False, "no": False}.get(query.casefold())
+        if boolean_value is not None:
+            for field in boolean_fields:
+                matches |= Q(**{field: boolean_value})
+        queryset = queryset.filter(matches)
+
+    sort = request.GET.get("sort")
+    order = request.GET.get("order")
+    if sort not in fields:
+        sort, order = fields[0], "asc"
+    order = "desc" if order == "desc" else "asc"
+    expressions = [F(sort)]
+    if sort in numeric_fields:
+        # Breakpoint fields can contain numbers, ranges, or notes.
+        number = DecimalField(max_digits=60, decimal_places=30)
+        expressions.insert(0, Case(
+            When(
+                Q(**{f"{sort}__regex": r"^\s*[+-]?(\d+(\.\d*)?|\.\d+)\s*$"}),
+                then=Cast(F(sort), number),
+            ),
+        ))
+    ordering = [
+        expression.desc(nulls_last=True) if order == "desc" else expression.asc(nulls_last=True)
+        for expression in expressions
+    ]
+
+    page_sizes = ("10", "15", "25", "50", "100")
+    page_size = request.GET.get("page_size")
+    if page_size not in page_sizes:
+        page_size = "15"
+    page = Paginator(queryset.order_by(*ordering, *tie_breakers), int(page_size)).get_page(
+        request.GET.get("page")
+    )
+
+    filters = {"q": query, "page_size": page_size}
+    direction = "ascending" if order == "asc" else "descending"
+    columns = {}
+    for field in fields:
+        active = field == sort
+        columns[field] = {
+            "direction": direction if active else "",
+            "url": "?" + urlencode({
+                **filters, "sort": field,
+                "order": "desc" if active and order == "asc" else "asc",
+            }),
+        }
+    return render(request, template_name, {
+        "page_obj": page,
+        "settings_query": query,
+        "settings_sort": sort,
+        "settings_order": order,
+        "settings_page_size": page_size,
+        "settings_page_sizes": page_sizes,
+        "settings_columns": columns,
+        "settings_page_query": urlencode({**filters, "sort": sort, "order": order}),
+    })
+
+
 @login_required(login_url="/login/")
 def clinic_view(request):
-    clinic_items = ClinicData.objects.all()  # Fetch all clinic data
-    return render(request, 'home/ClinicView.html', {'clinic_items': clinic_items})
+    return _settings_list(request, ClinicData.objects.all(), "home/ClinicView.html",
+                          ("ClinicName", "ClinicCode", "PTIDCode"))
 
 @login_required(login_url="/login/")
 # auto generate clinic_code based on javascript
@@ -1126,11 +1197,14 @@ def add_breakpoints(request, pk=None):
 @login_required(login_url="/login/")
 #View existing breakpoints
 def breakpoints_view(request):
-    breakpoints = BreakpointsTable.objects.all().order_by('-Date_Modified')
-    paginator = Paginator(breakpoints, 20)
-    page_number = request.GET.get('page')
-    page_obj = paginator.get_page(page_number)
-    return render(request, 'home/BreakpointsView.html',{ 'breakpoints':breakpoints,  'page_obj': page_obj})
+    return _settings_list(
+        request, BreakpointsTable.objects.all(), "home/BreakpointsView.html",
+        ("Antibiotic", "Whonet_Abx", "Show", "Retest", "Disk_Abx", "Guidelines",
+         "Test_Method", "Potency", "Abx_code", "Tier", "Alert_val", "Alert_cln",
+         "R_val", "I_val", "SDD_val", "S_val", "Date_Modified"),
+        tie_breakers=("Whonet_Abx", "pk"), boolean_fields=("Show", "Retest", "Disk_Abx"),
+        numeric_fields=("Potency", "Alert_val", "Alert_cln", "R_val", "I_val", "SDD_val", "S_val"),
+    )
 
 @login_required(login_url="/login/")
 #Delete breakpoints
@@ -1302,8 +1376,8 @@ def abxentry_view(request):
 @login_required(login_url="/login/")
 # View to display all specimen types
 def specimen_list(request):
-    specimen_items = SpecimenTypeModel.objects.all()
-    return render(request, 'home/SpecimenView.html', {'specimen_items': specimen_items})
+    return _settings_list(request, SpecimenTypeModel.objects.all(), "home/SpecimenView.html",
+                          ("Specimen_name", "Specimen_code"))
 
 @login_required(login_url="/login/")
 # View to add or edit a specimen type
@@ -1429,8 +1503,10 @@ def edit_contact(request, pk):
 
 @login_required(login_url="/login/")
 def contact_view(request):
-    contact_items = Clinic_Staff_Details.objects.all()  # Fetch all contact data
-    return render(request, 'home/Contact_View.html', {'contact_items': contact_items})
+    return _settings_list(
+        request, Clinic_Staff_Details.objects.all(), "home/Contact_View.html",
+        ("ClinStaff_Name", "ClinStaff_License", "ClinStaff_Designation", "ClinStaff_Contact", "ClinStaff_Email"),
+    )
 
 
 ## FOR CLINIC PERSONNEL
@@ -1458,8 +1534,10 @@ def add_clin_pers(request):
 
 @login_required(login_url="/login/")
 def view_clin_pers(request):
-    clin_staff_items = Clinic_Pers_Other.objects.all()  # Fetch all contact data
-    return render(request, 'home/Clinic_Staff_View.html', {'clin_staff_items': clin_staff_items})
+    return _settings_list(
+        request, Clinic_Pers_Other.objects.all(), "home/Clinic_Staff_View.html",
+        ("Pers_Name", "Pers_License", "Pers_Designation", "Pers_Contact", "Pers_Email"),
+    )
 
 
 @login_required(login_url="/login/")
@@ -1617,12 +1695,13 @@ def get_cities_by_province(request):
 
 @login_required(login_url="/login/")
 def view_locations(request):
-    # Fetch all provinces, sorted by province name
-    provinces = Province.objects.prefetch_related(
-        Prefetch('cities', queryset=City.objects.order_by('cityname'))  # Sort cities by city name
-    ).order_by('provincename')  # Sort provinces by province name
-
-    return render(request, 'home/view_locations.html', {'provinces': provinces})
+    locations = Province.objects.annotate(
+        location_city=F("cities__cityname"), location_city_id=F("cities__pk"),
+    )
+    return _settings_list(
+        request, locations, "home/view_locations.html", ("provincename", "location_city"),
+        tie_breakers=("location_city", "pk", "location_city_id"),
+    )
 
 
 @login_required(login_url="/login/")

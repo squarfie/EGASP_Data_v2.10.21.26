@@ -15,7 +15,10 @@ from django.test import RequestFactory
 from django.urls import resolve, reverse
 from openpyxl import Workbook, load_workbook
 
-from .models import AntibioticEntry, Egasp_Data
+from .models import (
+    AntibioticEntry, BreakpointsTable, City, ClinicData, Clinic_Pers_Other,
+    Clinic_Staff_Details, Egasp_Data, Province, SpecimenTypeModel,
+)
 from .utils import clean_date
 
 # Create your tests here.
@@ -60,6 +63,77 @@ class SidenavActiveStateTests(TestCase):
                 self.assertIn(
                     f'class="nav-link active" href="{url}"', rendered
                 )
+
+
+class SettingsListTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.user = User.objects.create_user(username="settings-admin", is_staff=True)
+        province = Province.objects.create(provincename="Example Province")
+        for index in range(20):
+            name = f"Example {index:02}"
+            BreakpointsTable.objects.create(Antibiotic=name, Whonet_Abx=name)
+            ClinicData.objects.create(ClinicName=name)
+            SpecimenTypeModel.objects.create(Specimen_name=name)
+            Clinic_Staff_Details.objects.create(ClinStaff_Name=name, ClinStaff_Designation=name)
+            Clinic_Pers_Other.objects.create(Pers_Name=name, Pers_Designation=name)
+            City.objects.create(cityname=name, province=province)
+
+    def setUp(self):
+        self.client.force_login(self.user)
+
+    def test_each_settings_list_searches_and_sorts_before_pagination(self):
+        cases = (
+            ("breakpoints_view", "Antibiotic"),
+            ("clinic_view", "ClinicName"),
+            ("specimen_list", "Specimen_name"),
+            ("contact_view", "ClinStaff_Designation"),
+            ("view_clin_pers", "Pers_Designation"),
+            ("view_locations", "location_city"),
+        )
+        for route, field in cases:
+            with self.subTest(route=route):
+                url = reverse(route)
+                response = self.client.get(url)
+                self.assertEqual(response.context["page_obj"].paginator.per_page, 15)
+                self.assertContains(response, f"sort={field}")
+                response = self.client.get(url, {"q": " example 19 "})
+                self.assertEqual(response.context["page_obj"].paginator.count, 1)
+                self.assertContains(response, "Example 19")
+                response = self.client.get(url, {
+                    "q": "Example", "sort": field, "order": "desc", "page_size": 10,
+                })
+                page = response.context["page_obj"]
+                self.assertEqual([getattr(row, field) for row in page],
+                                 [f"Example {index:02}" for index in range(19, 9, -1)])
+                self.assertContains(response, 'aria-sort="descending"', count=1)
+                self.assertContains(response, f"q=Example&amp;page_size=10&amp;sort={field}&amp;order=desc&amp;page=2")
+                response = self.client.get(url, {
+                    "q": "Example", "sort": field, "order": "desc", "page_size": 10, "page": 2,
+                })
+                self.assertEqual(getattr(response.context["page_obj"][0], field), "Example 09")
+
+    def test_invalid_sort_and_page_size_use_defaults(self):
+        response = self.client.get(reverse("specimen_list"), {"sort": "invalid", "page_size": 0})
+        self.assertEqual(response.context["page_obj"].paginator.per_page, 15)
+        self.assertEqual(response.context["page_obj"][0].Specimen_name, "Example 00")
+
+    def test_location_list_keeps_provinces_without_cities(self):
+        Province.objects.create(provincename="Unassigned Province")
+        response = self.client.get(reverse("view_locations"), {"q": "Unassigned"})
+        self.assertContains(response, "Unassigned Province")
+        self.assertContains(response, "No cities available")
+
+    def test_breakpoint_thresholds_sort_numerically_when_entered_as_numbers(self):
+        for name, threshold in (("Numeric A", "10"), ("Numeric B", "2"), ("Numeric C", "5-8")):
+            BreakpointsTable.objects.create(Antibiotic=name, R_val=threshold)
+        url = reverse("breakpoints_view")
+        for order, expected in (("asc", ["2", "10", "5-8"]), ("desc", ["10", "2", "5-8"])):
+            with self.subTest(order=order):
+                page = self.client.get(url, {
+                    "q": "Numeric", "sort": "R_val", "order": order,
+                }).context["page_obj"]
+                self.assertEqual([row.R_val for row in page], expected)
 
 
 class MonthlyReportTests(TestCase):

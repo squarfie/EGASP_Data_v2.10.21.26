@@ -26,24 +26,7 @@
 </style>
 
 <div class="container mt-4">
-        <!-- Search Bar -->
-        <div class="row mb-3">
-            <div class="col-md-6 offset-md-6 d-flex justify-content-end">
-                <form id="search-input" class="navbar-search navbar-search-light form-inline" onsubmit="return false;">
-                    <div class="form-group mb-0">
-                        <div class="input-group input-group-alternative input-group-merge">
-                            <div class="input-group-prepend">
-                                <span class="input-group-text"><i class="fas fa-search"></i></span>
-                            </div>
-                            <input class="form-control" placeholder="Search" type="text" onkeyup="searchTable()">
-                        </div>
-                    </div>
-                    <button type="button" class="close" data-action="search-close" data-target="#navbar-search-main" aria-label="Close">
-                        <span aria-hidden="true">&times;</span>
-                    </button>
-                </form>
-            </div>
-        </div>
+    {% include 'includes/settings_list_controls.html' %}
     <div class="card shadow-lg p-3 mb-4 bg-white rounded">
         <div class="card-header d-flex justify-content-between align-items-center">
             <h3 class="mb-0 text-primary">
@@ -64,54 +47,31 @@
                     <thead class="table-dark">
                         <tr>
                            
-                            <th>Province</th>
-                            <th>City</th>
+                            {% include 'includes/settings_sort_header.html' with label='Province' column=settings_columns.provincename %}
+                            {% include 'includes/settings_sort_header.html' with label='City' column=settings_columns.location_city %}
                             <th colspan="2">Actions</th>
                         </tr>
                     </thead>
                     <tbody>
-                        {% for province in provinces %}
-                            {% for city in province.cities.all %}
-                                <tr>
-                              
-                                    <td class="fw-bold">
-                                        <strong>{{ province.provincename }}</strong>
-                                    </td>
-                                    <td>
-                                        {% if city.cityname == "San Pedro (Laguna)" %}
-                                            San Pedro
-                                        {% else %}
-                                            {{ city.cityname }}
-                                        {% endif %}
-                                    </td>
-                                    <td>
-                                    <a href="{% url 'edit_city' city.id %}" class="text-primary">
-                                        <i class="fa fa-pencil-square" aria-hidden="true"></i> &nbspEdit
-                                        </a>
-                                    </td>
-                                    <td>
-
-
-                                        <a href="#" class="text-danger delete-btn" data-toggle="modal" data-target="#deleteModal" data-url="{% url 'delete_city' city.id %}">
-                                        <i class="fa fa-trash" aria-hidden="true"></i> &nbspDelete</a></td>
-
-                                </tr>
-                            {% empty %}
-                                <tr>
-                                    <td class="fw-bold">{{ province.provincename }}</td>
-                                    <td colspan="2" class="text-muted">No cities available</td>
-                                    <td></td>
-                                </tr>
-                            {% endfor %}
-                        {% empty %}
+                        {% for location in page_obj %}
                             <tr>
-                                <td colspan="3" class="text-center text-muted">No locations found.</td>
+                                <td class="font-weight-bold">{{ location.provincename }}</td>
+                                {% if location.location_city_id %}
+                                    <td>{% if location.location_city == "San Pedro (Laguna)" %}San Pedro{% else %}{{ location.location_city }}{% endif %}</td>
+                                    <td><a href="{% url 'edit_city' location.location_city_id %}" class="text-primary">Edit</a></td>
+                                    <td><a href="#" class="text-danger delete-btn" data-toggle="modal" data-target="#deleteModal" data-url="{% url 'delete_city' location.location_city_id %}">Delete</a></td>
+                                {% else %}
+                                    <td colspan="3" class="text-muted">No cities available</td>
+                                {% endif %}
                             </tr>
+                        {% empty %}
+                            <tr><td colspan="4" class="text-center text-muted">No matching locations.</td></tr>
                         {% endfor %}
                     </tbody>
                 </table>
             </div>
         </div>
+        {% include 'includes/settings_list_pagination.html' %}
     </div>
 </div>
 
@@ -139,19 +99,6 @@
 
 
 
-<script>
-    function searchTable() {
-      var input = document.querySelector("#search-input input");
-      var filter = input.value.toLowerCase();
-      var table = document.querySelector("table");
-      var rows = table.querySelectorAll("tbody tr");
-  
-      rows.forEach(row => {
-        var text = row.textContent.toLowerCase();
-        row.style.display = text.includes(filter) ? "" : "none";
-      });
-    }
-  </script>
   
   <script>
     document.addEventListener('DOMContentLoaded', function () {
